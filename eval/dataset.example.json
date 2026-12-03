@@ -1,0 +1,8 @@
+[
+  {
+    "question": "What is the warranty period?",
+    "evidence": [
+      {"source": "handbook.pdf", "page": 1, "quote": "The warranty period is two years."}
+    ]
+  }
+]

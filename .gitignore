@@ -1,0 +1,20 @@
+# secrets
+.env
+
+# environments and caches
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+
+# generated data (vector store, uploads)
+data/
+
+# frontend
+node_modules/
+frontend/dist/
+
+# documents (may contain personal information)
+*.pdf
