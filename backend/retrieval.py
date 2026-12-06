@@ -120,9 +120,13 @@ _AGGREGATE = re.compile(
     re.IGNORECASE,
 )
 
+_CROSS_DOC = re.compile(
+    r"\b(both|compare|comparison|difference|differences|common|identical|same|similar|between|across|overlap)\b",
+    re.IGNORECASE,
+)
 
 def needs_full_context(question: str) -> bool:
-    return bool(_AGGREGATE.search(question))
+    return bool(_AGGREGATE.search(question) or _CROSS_DOC.search(question))
 
 
 def full_context(strategy: str, doc_ids: list[str] | None, max_chars: int) -> tuple[list[dict], bool]:
@@ -135,3 +139,15 @@ def full_context(strategy: str, doc_ids: list[str] | None, max_chars: int) -> tu
         used.append({**chunk, "score": 1.0})
         size += len(chunk["text"])
     return used, False
+
+def search_per_document(query: str, strategy: str, method: str, k: int, use_rerank: bool,
+                        doc_ids: list[str] | None = None) -> list[dict]:
+    """Best passages from each document separately, so every document is represented."""
+    docs = [d["id"] for d in store.list_documents() if not doc_ids or d["id"] in doc_ids]
+    if len(docs) < 2:
+        return search(query, strategy, method, k, use_rerank, doc_ids)
+    per_doc = max(2, math.ceil(k / len(docs)))
+    results: list[dict] = []
+    for doc_id in docs:
+        results.extend(search(query, strategy, method, per_doc, use_rerank, [doc_id]))
+    return results

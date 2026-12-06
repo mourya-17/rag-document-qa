@@ -3,9 +3,11 @@
 The JSON API lives under /api. If the React app has been built (frontend/dist),
 it is served from / so the whole project runs from one command.
 """
+import asyncio
 import os
 import tempfile
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -14,9 +16,20 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, llm, retrieval, store
+from . import config, embeddings, llm, retrieval, store
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Load the embedding model at startup so the first question is not slow."""
+    print("Loading the embedding model (first start can take a minute)...")
+    try:
+        await asyncio.to_thread(embeddings.embed_texts, ["warm up"])
+    except Exception as exc:  # a model problem should not stop the server starting
+        print(f"Embedding warm-up skipped: {exc}")
+    yield
 
 app = FastAPI(
+    lifespan=lifespan,
     title="RAG Document Q&A",
     version="2.0.0",
     description="Upload PDFs and ask questions. Answers come from retrieved passages, with sources.",
@@ -83,22 +96,31 @@ def delete_document(doc_id: str):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"deleted": doc_id}
 
+def _gather_context(req: QueryRequest) -> tuple[list[dict], str, bool]:
+    """Choose the passages to send to the model. Returns (chunks, mode, truncated)."""
+    wants_full = req.scope == "full" or (req.scope == "auto" and retrieval.needs_full_context(req.question))
+    if wants_full:
+        chunks, truncated = retrieval.full_context(req.strategy, req.doc_ids, config.FULL_CONTEXT_MAX_CHARS)
+        if req.scope == "full" or not truncated:
+            return chunks, "full", truncated
+        # Too big for one prompt: take the best passages from each document instead.
+        chunks = retrieval.search_per_document(
+            req.question, req.strategy, req.method, req.k, req.use_rerank, req.doc_ids)
+        return chunks, "per_document", False
+    chunks = retrieval.search(req.question, req.strategy, req.method, req.k, req.use_rerank, req.doc_ids)
+    return chunks, "top_k", False
 
 @api.post("/query")
 def query(req: QueryRequest):
     started = time.perf_counter()
-    use_full = req.scope == "full" or (req.scope == "auto" and retrieval.needs_full_context(req.question))
-    if use_full:
-        chunks, truncated = retrieval.full_context(req.strategy, req.doc_ids, config.FULL_CONTEXT_MAX_CHARS)
-    else:
-        chunks, truncated = retrieval.search(req.question, req.strategy, req.method, req.k, req.use_rerank, req.doc_ids), False
+    chunks, mode, truncated = _gather_context(req)
     retrieved = time.perf_counter()
     answer = llm.generate_answer(req.question, chunks)
     finished = time.perf_counter()
     return {
         "answer": answer,
         "sources": chunks,
-        "mode": "full" if use_full else "top_k",
+        "mode": "mode",
         "truncated": truncated,
         "latency_ms": {
             "retrieval": round((retrieved - started) * 1000, 1),
