@@ -9,10 +9,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "@astryxdesign/core": "^0.7.19",
+    "@astryxdesign/theme-neutral": "^0.7.19",
+    "@heroicons/react": "^2.2.0",
+    "@stylexjs/stylex": "^0.19.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "^0.7.19",
     "@vitejs/plugin-react": "^4.3.4",
     "vite": "^5.4.11"
   }

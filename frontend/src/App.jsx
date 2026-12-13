@@ -1,21 +1,36 @@
 import { useCallback, useEffect, useState } from "react";
+import { HStack, Layout, LayoutContent, LayoutHeader, LayoutPanel, StackItem } from "@astryxdesign/core/Layout";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
+import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Drawer } from "@astryxdesign/core/Drawer";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Bars3Icon } from "@heroicons/react/24/outline";
 import { askQuestion, deleteDocument, getHealth, listDocuments, uploadDocument } from "./api.js";
-import DocumentPanel from "./components/DocumentPanel.jsx";
-import SettingsPanel from "./components/SettingsPanel.jsx";
-import ChatPanel from "./components/ChatPanel.jsx";
+import { useMediaQuery } from "./hooks/useMediaQuery.js";
+import Sidebar from "./components/Sidebar.jsx";
+import ChatView from "./components/ChatView.jsx";
+import EvidencePanel from "./components/EvidencePanel.jsx";
 
 const DEFAULT_SETTINGS = { strategy: "recursive", method: "hybrid", k: 5, useRerank: false };
 
 export default function App() {
+  const showSidebar = useMediaQuery("(min-width: 860px)");
+  const showEvidence = useMediaQuery("(min-width: 1240px)");
+
   const [health, setHealth] = useState(null);
   const [documents, setDocuments] = useState([]);
-  const [selected, setSelected] = useState([]); // document ids to restrict the search to
+  const [selected, setSelected] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [messages, setMessages] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [asking, setAsking] = useState(false);
   const [banner, setBanner] = useState(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [evidence, setEvidence] = useState(null); // { message, source }
+  const [sidebarDrawer, setSidebarDrawer] = useState(false);
+  const [evidenceDrawer, setEvidenceDrawer] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -34,17 +49,18 @@ export default function App() {
     refresh();
   }, [refresh]);
 
-  const handleUpload = async (file) => {
+  const handleUpload = async (files) => {
     setUploading(true);
     setBanner(null);
-    try {
-      await uploadDocument(file);
-      await refresh();
-    } catch (err) {
-      setBanner(`Could not index ${file.name}: ${err.message}`);
-    } finally {
-      setUploading(false);
+    for (const file of files) {
+      try {
+        await uploadDocument(file);
+      } catch (err) {
+        setBanner(`Could not index ${file.name}: ${err.message}`);
+      }
     }
+    await refresh();
+    setUploading(false);
   };
 
   const handleDelete = async (id) => {
@@ -60,6 +76,7 @@ export default function App() {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
   const handleAsk = async (question) => {
+    const index = messages.length + 1; // position the answer will take (after the user message)
     setMessages((cur) => [...cur, { role: "user", text: question }]);
     setAsking(true);
     try {
@@ -73,8 +90,17 @@ export default function App() {
       });
       setMessages((cur) => [
         ...cur,
-        { role: "assistant", text: result.answer, sources: result.sources, latency: result.latency_ms },
+        {
+          role: "assistant",
+          text: result.answer,
+          sources: result.sources || [],
+          latency: result.latency_ms,
+          mode: result.mode,
+          truncated: Boolean(result.truncated),
+          settings: { ...settings },
+        },
       ]);
+      setEvidence({ message: index, source: null });
     } catch (err) {
       setMessages((cur) => [...cur, { role: "error", text: err.message }]);
     } finally {
@@ -82,50 +108,110 @@ export default function App() {
     }
   };
 
+  const handleCite = (messageIndex, sourceIndex) => {
+    setEvidence({ message: messageIndex, source: sourceIndex });
+    if (!showEvidence) setEvidenceDrawer(true);
+  };
+
+  const handleOpenSources = (messageIndex) => {
+    setEvidence({ message: messageIndex, source: null });
+    setEvidenceDrawer(true);
+  };
+
+  const evidenceMessage = evidence ? messages[evidence.message] : null;
+
+  const sidebar = (
+    <Sidebar
+      documents={documents}
+      selected={selected}
+      uploading={uploading}
+      settings={settings}
+      rerankAvailable={Boolean(health?.rerank_available)}
+      onUpload={handleUpload}
+      onDelete={handleDelete}
+      onToggle={toggleSelected}
+      onSettings={setSettings}
+    />
+  );
+  const evidencePanel = <EvidencePanel message={evidenceMessage} activeSource={evidence?.source ?? null} />;
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <button className="icon-btn menu-btn" onClick={() => setSidebarOpen((o) => !o)} aria-label="Toggle sidebar">
-          ☰
-        </button>
-        <h1>📄 RAG Document Q&amp;A</h1>
-        <div className="status">
-          <span className={`dot ${health ? "ok" : "bad"}`} />
-          <span className="status-text">{health ? "Backend connected" : "Backend offline"}</span>
-        </div>
-      </header>
+    <div style={{ height: "100dvh" }}>
+      <Layout
+        height="fill"
+        header={
+          <>
+            <LayoutHeader hasDivider padding={3} label="Application header">
+              <HStack gap={3} vAlign="center" width="100%">
+                {!showSidebar && (
+                  <Button
+                    variant="ghost"
+                    isIconOnly
+                    label="Open documents and settings"
+                    icon={<Icon icon={Bars3Icon} size="sm" />}
+                    onClick={() => setSidebarDrawer(true)}
+                  />
+                )}
+                <StackItem size="fill">
+                  <Heading level={1} weight="semibold">Document Q&amp;A</Heading>
+                </StackItem>
+                <HStack gap={2} vAlign="center">
+                  <StatusDot variant={health ? "success" : "error"} label={health ? "Connected" : "Offline"} />
+                  {showSidebar && (
+                    <Text type="supporting" color="secondary">{health ? "Backend connected" : "Backend offline"}</Text>
+                  )}
+                </HStack>
+              </HStack>
+            </LayoutHeader>
+            {banner && (
+              <Banner
+                container="section"
+                status="error"
+                title={banner}
+                isDismissable
+                onDismiss={() => setBanner(null)}
+              />
+            )}
+          </>
+        }
+        start={
+          showSidebar ? (
+            <LayoutPanel width={300} hasDivider padding={4} label="Documents and settings">
+              {sidebar}
+            </LayoutPanel>
+          ) : null
+        }
+        content={
+          <LayoutContent role="main" padding={0}>
+            <ChatView
+              messages={messages}
+              asking={asking}
+              hasDocuments={documents.length > 0}
+              llmConfigured={health ? health.llm_configured : true}
+              activeEvidence={evidence}
+              showSourcesButton={!showEvidence}
+              onAsk={handleAsk}
+              onCite={handleCite}
+              onOpenSources={handleOpenSources}
+              onOpenSidebar={showSidebar ? null : () => setSidebarDrawer(true)}
+            />
+          </LayoutContent>
+        }
+        end={
+          showEvidence ? (
+            <LayoutPanel width={380} hasDivider padding={4} label="Sources">
+              {evidencePanel}
+            </LayoutPanel>
+          ) : null
+        }
+      />
 
-      {banner && (
-        <div className="banner" role="alert">
-          {banner}
-          <button className="icon-btn" onClick={() => setBanner(null)} aria-label="Dismiss">✕</button>
-        </div>
-      )}
-
-      <div className="layout">
-        <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
-          <DocumentPanel
-            documents={documents}
-            selected={selected}
-            uploading={uploading}
-            onUpload={handleUpload}
-            onDelete={handleDelete}
-            onToggle={toggleSelected}
-          />
-          <SettingsPanel settings={settings} onChange={setSettings} health={health} />
-        </aside>
-
-        <main className="main">
-          <ChatPanel
-            messages={messages}
-            asking={asking}
-            hasDocuments={documents.length > 0}
-            llmConfigured={health ? health.llm_configured : true}
-            onAsk={handleAsk}
-            onClear={() => setMessages([])}
-          />
-        </main>
-      </div>
+      <Drawer isOpen={sidebarDrawer} onOpenChange={setSidebarDrawer} side="start" width={340} label="Documents and settings" padding={4}>
+        {sidebar}
+      </Drawer>
+      <Drawer isOpen={evidenceDrawer && !showEvidence} onOpenChange={setEvidenceDrawer} side="end" width={440} label="Sources" padding={4}>
+        {evidencePanel}
+      </Drawer>
     </div>
   );
 }
