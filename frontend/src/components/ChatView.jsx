@@ -19,10 +19,11 @@ const METHOD_LABEL = { hybrid: "Hybrid search", dense: "Dense search", bm25: "BM
 
 /** One line that says how the passages were chosen. */
 function describeRetrieval(message) {
-  const documents = new Set((message.sources || []).map((s) => s.source)).size;
+  const documents = new Set((message.sources || []).map((s) => s.doc_id ?? s.source)).size;
   const noun = documents === 1 ? "document" : "documents";
-  if (message.mode === "full") return `Read ${documents} ${noun} in full`;
-  if (message.mode === "per_document") return `Best passages from each of ${documents} ${noun}`;
+  if (message.mode === "batched") return `Reviewed ${documents} ${noun} in batches`;
+  if (message.mode === "full") return message.truncated ? "Beginning of the selection" : `Read ${documents} ${noun} in full`;
+  if (message.mode === "per_document") return `Selected passages from ${documents} ${noun}`;
   return `${METHOD_LABEL[message.settings?.method] ?? "Search"}, top ${message.sources?.length ?? 0}`;
 }
 
@@ -55,7 +56,8 @@ function Assistant({ message, index, activeEvidence, onCite, onOpenSources, show
       {message.truncated && (
         <ChatMessageBubble variant="ghost">
           <Text type="supporting" color="secondary">
-            The documents were longer than one prompt, so this answer covers only the first part.
+            Only part of the selected text was reviewed. Totals and comparisons may be incomplete.
+            Try Review all pages or select fewer documents.
           </Text>
         </ChatMessageBubble>
       )}

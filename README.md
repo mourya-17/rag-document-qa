@@ -13,7 +13,7 @@ Ask questions about your own PDFs and get answers grounded in the documents, wit
 - **Evaluation harness:** hit rate, precision, recall and MRR for every strategy × retrieval-method combination, plus an optional LLM-judge faithfulness score.
 - **React chat UI:** drag-and-drop PDF upload, per-query retrieval settings, clickable `[1]` citations that open the source passage, responsive layout with automatic light/dark theme.
 - **REST API** (FastAPI, interactive docs at `/docs`) and a **CLI** for ingestion and evaluation.
-- **35 automated tests** that run offline (no API keys or model downloads needed).
+- **Offline automated tests** with deterministic embeddings and simulated model responses.
 
 ## How it works
 
@@ -37,7 +37,15 @@ flowchart LR
     end
 ```
 
-Hybrid search and reranking both start from a wider candidate pool (20 chunks) and every method then returns exactly `k` chunks, so evaluation metrics are comparable across methods.
+For ranked search, hybrid retrieval and reranking start from a wider candidate pool (normally 20 chunks). Each method returns up to `k` results. BM25 can return fewer when only a few chunks match.
+
+### Questions about whole documents
+
+By default, questions about totals, rankings or comparisons trigger a review of all selected text when it fits in one prompt. The app removes overlapping text on each page first. If the text exceeds the budget, the app selects ranked passages across documents and warns that the answer may be incomplete. The top results slider controls ordinary ranked search.
+
+Turn on **Review all pages** in the sidebar to send all extracted text from the selected PDFs to Groq. With no selection, this includes every indexed PDF. Short selections use one request. Longer selections use up to four batches and one final request that combines the evidence and preserves passage numbers. This can take longer and consume more API quota. If the selection exceeds four batches, the app asks you to narrow it before making any model calls.
+
+The default text budget is 20,000 characters per batch, configurable with `FULL_CONTEXT_MAX_CHARS`. Only pages with extractable text can be reviewed. Check important totals against the cited passages because the model can still misread a table or make arithmetic errors.
 
 ## Quickstart
 
@@ -70,7 +78,7 @@ uvicorn backend.main:app --reload          # API on http://localhost:8000 (docs 
 cd frontend && npm install && npm run dev  # UI on http://localhost:5173 (proxies /api to the backend)
 ```
 
-The first document you index downloads the embedding model (about 90 MB), so it takes a little longer.
+The server tries to load the embedding model at startup. The first download is about 90 MB.
 
 ## Evaluation
 
@@ -95,7 +103,7 @@ python -m backend.cli evaluate eval/dataset.json --k 5 --out eval/results.md
 | Metric | Meaning |
 |---|---|
 | Hit@k | share of questions with a correct chunk in the top k |
-| Precision@k | share of the top k chunks that are correct |
+| Precision@k | number of correct chunks divided by k, with unfilled positions counted as misses |
 | Recall@k | share of the gold evidence items found in the top k |
 | MRR | average of 1 / rank of the first correct chunk |
 | Faithfulness | optional (`--judge`): an LLM judge scores whether the generated answer is supported by the retrieved passages |
@@ -104,7 +112,18 @@ The command compares dense, BM25, hybrid and hybrid+rerank for each chunking str
 
 ### Evaluation results
 
-<!-- Paste the table from eval/results.md here after running the evaluation. -->
+Run `python -m eval.benchmark` from the repository root to reproduce this small retrieval check. It builds [two synthetic PDFs](eval/benchmark.py) in a temporary directory, verifies that each reference quote is indexed, then evaluates [ten questions](eval/benchmark.json) against eight chunks per strategy. It uses the local MiniLM embedding model and skips Cohere and Groq.
+
+| Chunking | Retrieval | Hit@3 | Precision@3 | Recall@3 | MRR |
+|---|---|---|---|---|---|
+| Fixed | Dense | 1.00 | 0.40 | 1.00 | 0.93 |
+| Fixed | BM25 | 0.90 | 0.37 | 0.90 | 0.85 |
+| Fixed | Hybrid | 1.00 | 0.40 | 1.00 | 0.95 |
+| Recursive | Dense | 1.00 | 0.40 | 1.00 | 1.00 |
+| Recursive | BM25 | 0.80 | 0.33 | 0.80 | 0.80 |
+| Recursive | Hybrid | 1.00 | 0.40 | 1.00 | 0.88 |
+
+Eight questions have one relevant passage and two have two. Finding all twelve in thirty result slots gives Precision@3 of 0.40. This example measures ranked retrieval on a small corpus. It cannot establish answer accuracy or predict performance on other documents.
 
 ## API
 
@@ -115,6 +134,8 @@ The command compares dense, BM25, hybrid and hybrid+rerank for each chunking str
 | `POST` | `/api/documents` | upload and index a PDF (max 25 MB) |
 | `DELETE` | `/api/documents/{id}` | remove a document |
 | `POST` | `/api/query` | retrieve passages and generate a cited answer |
+
+The optional `scope` field accepts `auto` (default), `top_k` (ranked search), `full` (one prompt in reading order) or `batched` (review all extracted text). The response reports the actual `mode` as `top_k`, `full`, `per_document` or `batched`. When an automatic review falls back to selected passages, or a one-prompt review stops early, `truncated` is true.
 
 Example:
 

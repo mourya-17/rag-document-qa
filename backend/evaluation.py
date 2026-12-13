@@ -30,12 +30,14 @@ def evidence_hit(chunk: dict, evidence: dict) -> bool:
 
 def score_query(retrieved: list[dict], evidence: list[dict], k: int) -> dict:
     """Hit rate, precision, recall and reciprocal rank for one question at cutoff k."""
+    if k < 1:
+        raise ValueError("k must be positive.")
     top = retrieved[:k]
     hits = [any(evidence_hit(c, e) for e in evidence) for c in top]
     covered = sum(any(evidence_hit(c, e) for c in top) for e in evidence)
     return {
         "hit_rate": 1.0 if any(hits) else 0.0,
-        "precision": sum(hits) / len(top) if top else 0.0,
+        "precision": sum(hits) / k,
         "recall": covered / len(evidence),
         "mrr": next((1.0 / (i + 1) for i, hit in enumerate(hits) if hit), 0.0),
     }
@@ -66,6 +68,8 @@ def run_evaluation(examples: list[dict], k: int = 5, include_rerank: bool = True
     When judge=True, the default pipeline (recursive chunking + hybrid, reranked if a
     Cohere key is available) also generates answers that are scored for faithfulness.
     """
+    if k < 1:
+        raise ValueError("k must be positive.")
     can_rerank = include_rerank and bool(os.getenv("COHERE_API_KEY", "").strip())
     if include_rerank and not can_rerank:
         progress("COHERE_API_KEY not set: skipping the hybrid+rerank configuration.")

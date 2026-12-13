@@ -2,6 +2,7 @@
 import math
 import re
 from collections import Counter
+from itertools import zip_longest
 
 from . import config, embeddings, store
 from .utils import retry
@@ -92,8 +93,7 @@ def search(query: str, strategy: str = config.DEFAULT_STRATEGY, method: str = "h
     """Return the top-k chunks for `query`.
 
     Hybrid retrieval and reranking both start from a wider candidate pool
-    (max(k, RERANK_POOL)); every method returns exactly k chunks, so metrics
-    computed at the same k are comparable across methods.
+    (max(k, RERANK_POOL)). A small corpus or sparse matches can yield fewer than k.
     """
     if method not in config.METHODS:
         raise ValueError(f"Unknown retrieval method '{method}'. Choose from: {', '.join(config.METHODS)}.")
@@ -129,25 +129,50 @@ def needs_full_context(question: str) -> bool:
     return bool(_AGGREGATE.search(question) or _CROSS_DOC.search(question))
 
 
-def full_context(strategy: str, doc_ids: list[str] | None, max_chars: int) -> tuple[list[dict], bool]:
-    """All chunks in reading order, up to max_chars. Returns (chunks, truncated)."""
-    chunks = sorted(store.get_chunks(strategy, doc_ids), key=lambda c: (c["source"], c["page"], c["start"]))
-    used, size = [], 0
+def context_batches(strategy: str, doc_ids: list[str] | None, max_chars: int,
+                    limit: int) -> tuple[list[list[dict]], bool]:
+    """Pack page text in reading order, counting overlapping spans only once."""
+    chunks = sorted(store.get_chunks(strategy, doc_ids),
+                    key=lambda c: (c["source"], c["doc_id"], c["page"], c["start"]))
+    batches = [[]]
+    size = 0
+    previous_page, end = None, 0
     for chunk in chunks:
-        if size + len(chunk["text"]) > max_chars:
-            return used, True
-        used.append({**chunk, "score": 1.0})
-        size += len(chunk["text"])
-    return used, False
+        page = (chunk["doc_id"], chunk["page"])
+        start = max(chunk["start"], end) if previous_page == page else chunk["start"]
+        if start >= chunk["end"]:
+            continue
+        text = chunk["text"][start - chunk["start"]:]
+        if size + len(text) > max_chars:
+            if len(batches) == limit or len(text) > max_chars:
+                return batches, True
+            batches.append([])
+            size = 0
+        batches[-1].append({**chunk, "start": start, "text": text, "score": 1.0})
+        size += len(text)
+        previous_page, end = page, chunk["end"]
+    return batches, False
+
+
+def full_context(strategy: str, doc_ids: list[str] | None, max_chars: int) -> tuple[list[dict], bool]:
+    batches, truncated = context_batches(strategy, doc_ids, max_chars, limit=1)
+    return batches[0], truncated
+
 
 def search_per_document(query: str, strategy: str, method: str, k: int, use_rerank: bool,
                         doc_ids: list[str] | None = None) -> list[dict]:
-    """Best passages from each document separately, so every document is represented."""
+    """Interleave documents by rank so a large document cannot consume the budget first."""
     docs = [d["id"] for d in store.list_documents() if not doc_ids or d["id"] in doc_ids]
-    if len(docs) < 2:
-        return search(query, strategy, method, k, use_rerank, doc_ids)
-    per_doc = max(2, math.ceil(k / len(docs)))
-    results: list[dict] = []
-    for doc_id in docs:
-        results.extend(search(query, strategy, method, per_doc, use_rerank, [doc_id]))
+    if not docs:
+        return []
+    budget = config.FULL_CONTEXT_MAX_CHARS
+    target = max(k, budget // config.CHUNK_SIZE)
+    per_doc = max(1, math.ceil(target / len(docs)))
+    rankings = [search(query, strategy, method, per_doc, use_rerank, [doc_id]) for doc_id in docs]
+    results = []
+    for row in zip_longest(*rankings):
+        for chunk in row:
+            if chunk and len(chunk["text"]) <= budget:
+                results.append(chunk)
+                budget -= len(chunk["text"])
     return results

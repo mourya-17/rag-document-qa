@@ -14,7 +14,7 @@ import Sidebar from "./components/Sidebar.jsx";
 import ChatView from "./components/ChatView.jsx";
 import EvidencePanel from "./components/EvidencePanel.jsx";
 
-const DEFAULT_SETTINGS = { strategy: "recursive", method: "hybrid", k: 5, useRerank: false };
+const DEFAULT_SETTINGS = { strategy: "recursive", method: "hybrid", k: 5, useRerank: false, reviewAll: false };
 
 export default function App() {
   const showSidebar = useMediaQuery("(min-width: 860px)");
@@ -28,6 +28,7 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [asking, setAsking] = useState(false);
   const [banner, setBanner] = useState(null);
+  const [uploadErrors, setUploadErrors] = useState([]);
   const [evidence, setEvidence] = useState(null); // { message, source }
   const [sidebarDrawer, setSidebarDrawer] = useState(false);
   const [evidenceDrawer, setEvidenceDrawer] = useState(false);
@@ -51,16 +52,19 @@ export default function App() {
 
   const handleUpload = async (files) => {
     setUploading(true);
-    setBanner(null);
-    for (const file of files) {
-      try {
-        await uploadDocument(file);
-      } catch (err) {
-        setBanner(`Could not index ${file.name}: ${err.message}`);
+    setUploadErrors([]);
+    try {
+      for (const file of files) {
+        try {
+          await uploadDocument(file);
+        } catch (err) {
+          setUploadErrors((errors) => [...errors, `Could not index ${file.name}: ${err.message}`]);
+        }
       }
+      await refresh();
+    } finally {
+      setUploading(false);
     }
-    await refresh();
-    setUploading(false);
   };
 
   const handleDelete = async (id) => {
@@ -82,6 +86,7 @@ export default function App() {
     try {
       const result = await askQuestion({
         question,
+        scope: settings.reviewAll ? "batched" : "auto",
         strategy: settings.strategy,
         method: settings.method,
         k: settings.k,
@@ -163,6 +168,15 @@ export default function App() {
                 </HStack>
               </HStack>
             </LayoutHeader>
+            {uploadErrors.length > 0 && (
+              <Banner
+                container="section"
+                status="error"
+                title={uploadErrors.join(" ")}
+                isDismissable
+                onDismiss={() => setUploadErrors([])}
+              />
+            )}
             {banner && (
               <Banner
                 container="section"

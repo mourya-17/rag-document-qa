@@ -28,6 +28,7 @@ RERANK_POOL = 20                             # candidates fetched before reranki
 
 # Questions that need the whole document (lowest, average, how many...) get all of it, up to this size
 FULL_CONTEXT_MAX_CHARS = int(os.getenv("FULL_CONTEXT_MAX_CHARS", "20000"))
+MAX_CONTEXT_BATCHES = 4  # opt-in whole-document review, followed by one synthesis call
 
 # Uploads
 MAX_UPLOAD_MB = 25

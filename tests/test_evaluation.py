@@ -12,6 +12,14 @@ EXAMPLES = [
 ]
 
 
+@pytest.mark.parametrize("k", [0, -1])
+def test_invalid_cutoffs_are_rejected_before_retrieval(k):
+    with pytest.raises(ValueError, match="positive"):
+        evaluation.run_evaluation(EXAMPLES, k=k)
+    with pytest.raises(ValueError, match="positive"):
+        evaluation.score_query([], EXAMPLES[0]["evidence"], k=k)
+
+
 def test_run_evaluation_without_rerank_key(sample_pdf):
     store.ingest_pdf(sample_pdf)
     messages = []

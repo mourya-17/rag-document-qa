@@ -52,7 +52,7 @@ class QueryRequest(BaseModel):
     k: int = Field(default=5, ge=1, le=20)
     use_rerank: bool = False
     doc_ids: list[str] | None = None
-    scope: Literal["auto", "top_k", "full"] = "auto"
+    scope: Literal["auto", "top_k", "full", "batched"] = "auto"
 
 
 @api.get("/health")
@@ -96,31 +96,41 @@ def delete_document(doc_id: str):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"deleted": doc_id}
 
-def _gather_context(req: QueryRequest) -> tuple[list[dict], str, bool]:
-    """Choose the passages to send to the model. Returns (chunks, mode, truncated)."""
-    wants_full = req.scope == "full" or (req.scope == "auto" and retrieval.needs_full_context(req.question))
+def _gather_context(req: QueryRequest) -> tuple[list[list[dict]], str, bool]:
+    """Return batches of passages, the actual retrieval mode and any coverage warning."""
+    wants_full = req.scope in ("full", "batched") or (
+        req.scope == "auto" and retrieval.needs_full_context(req.question))
     if wants_full:
-        chunks, truncated = retrieval.full_context(req.strategy, req.doc_ids, config.FULL_CONTEXT_MAX_CHARS)
+        limit = config.MAX_CONTEXT_BATCHES if req.scope == "batched" else 1
+        batches, truncated = retrieval.context_batches(
+            req.strategy, req.doc_ids, config.FULL_CONTEXT_MAX_CHARS, limit)
+        if req.scope == "batched" and truncated:
+            raise HTTPException(status_code=422, detail=(
+                "The selected documents are too long to review in full. "
+                "Select fewer or shorter documents, or turn off Review all pages."))
         if req.scope == "full" or not truncated:
-            return chunks, "full", truncated
-        # Too big for one prompt: take the best passages from each document instead.
+            return batches, "batched" if len(batches) > 1 else "full", truncated
         chunks = retrieval.search_per_document(
             req.question, req.strategy, req.method, req.k, req.use_rerank, req.doc_ids)
-        return chunks, "per_document", False
+        return [chunks], "per_document", True
     chunks = retrieval.search(req.question, req.strategy, req.method, req.k, req.use_rerank, req.doc_ids)
-    return chunks, "top_k", False
+    return [chunks], "top_k", False
 
 @api.post("/query")
 def query(req: QueryRequest):
     started = time.perf_counter()
-    chunks, mode, truncated = _gather_context(req)
+    batches, mode, truncated = _gather_context(req)
+    chunks = [chunk for batch in batches for chunk in batch]
     retrieved = time.perf_counter()
-    answer = llm.generate_answer(req.question, chunks)
+    if mode == "batched":
+        answer = llm.generate_batched_answer(req.question, batches)
+    else:
+        answer = llm.generate_answer(req.question, chunks, partial=truncated)
     finished = time.perf_counter()
     return {
         "answer": answer,
         "sources": chunks,
-        "mode": "mode",
+        "mode": mode,
         "truncated": truncated,
         "latency_ms": {
             "retrieval": round((retrieved - started) * 1000, 1),

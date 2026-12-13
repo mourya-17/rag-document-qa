@@ -85,38 +85,54 @@ export default function Sidebar({ documents, selected, uploading, settings, rera
         />
 
         <VStack gap={1.5}>
-          <Text type="label">Search method</Text>
-          <SegmentedControl
-            label="Search method"
+          <Switch
+            label="Review all pages"
             size="sm"
-            layout="fill"
-            value={settings.method}
-            onChange={(value) => set({ method: value })}
-          >
-            <SegmentedControlItem value="hybrid" label="Hybrid" />
-            <SegmentedControlItem value="dense" label="Dense" />
-            <SegmentedControlItem value="bm25" label="BM25" />
-          </SegmentedControl>
+            value={settings.reviewAll}
+            onChange={(checked) => set({ reviewAll: checked })}
+          />
+          <Text type="supporting" color="secondary">
+            Sends all extracted text from the selected PDFs to Groq in up to five requests per question.
+          </Text>
         </VStack>
 
-        <Slider
-          label="Passages used"
-          min={1}
-          max={10}
-          step={1}
-          valueDisplay="text"
-          value={settings.k}
-          onChange={(value) => set({ k: value })}
-        />
+        {!settings.reviewAll && (
+          <>
+            <VStack gap={1.5}>
+              <Text type="label">Search method</Text>
+              <SegmentedControl
+                label="Search method"
+                size="sm"
+                layout="fill"
+                value={settings.method}
+                onChange={(value) => set({ method: value })}
+              >
+                <SegmentedControlItem value="hybrid" label="Hybrid" />
+                <SegmentedControlItem value="dense" label="Dense" />
+                <SegmentedControlItem value="bm25" label="BM25" />
+              </SegmentedControl>
+            </VStack>
 
-        <Switch
-          label="Rerank with Cohere"
-          size="sm"
-          value={settings.useRerank && rerankAvailable}
-          isDisabled={!rerankAvailable}
-          disabledMessage="Add COHERE_API_KEY to your .env file to enable reranking."
-          onChange={(checked) => set({ useRerank: checked })}
-        />
+            <Slider
+              label="Top results"
+              min={1}
+              max={10}
+              step={1}
+              valueDisplay="text"
+              value={settings.k}
+              onChange={(value) => set({ k: value })}
+            />
+
+            <Switch
+              label="Rerank with Cohere"
+              size="sm"
+              value={settings.useRerank && rerankAvailable}
+              isDisabled={!rerankAvailable}
+              disabledMessage="Add COHERE_API_KEY to your .env file to enable reranking."
+              onChange={(checked) => set({ useRerank: checked })}
+            />
+          </>
+        )}
       </VStack>
     </VStack>
   );

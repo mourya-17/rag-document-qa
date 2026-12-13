@@ -18,6 +18,8 @@ def reset_client() -> None:
     """Forget the cached Chroma client (used by tests when the data directory changes)."""
     global _client
     with _client_lock:
+        if hasattr(_client, "close"):
+            _client.close()
         _client = None
 
 

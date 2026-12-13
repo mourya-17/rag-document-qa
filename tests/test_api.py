@@ -64,6 +64,7 @@ def test_query_returns_answer_and_right_source(client, sample_pdf, method, strat
     assert response.status_code == 200
     body = response.json()
     assert body["answer"] == "Stub answer [1]."
+    assert body["mode"] == "top_k" and body["truncated"] is False
     top = body["sources"][0]
     assert top["page"] == 1 and "warranty" in top["text"].lower()
     assert set(body["latency_ms"]) == {"retrieval", "generation", "total"}
@@ -111,3 +112,69 @@ def test_rerank_path_with_stubbed_cohere(client, sample_pdf, monkeypatch):
     response = client.post("/api/query", json={"question": "warranty", "use_rerank": True, "k": 2})
     assert response.status_code == 200
     assert len(response.json()["sources"]) <= 2
+
+
+def test_auto_full_and_explicit_top_k(client, sample_pdf):
+    upload(client, sample_pdf)
+    payload = {"question": "How many years is the warranty?", "k": 1}
+    full = client.post("/api/query", json=payload).json()
+    assert full["mode"] == "full" and not full["truncated"]
+    assert [c["page"] for c in full["sources"]] == [1, 2]
+    ranked = client.post("/api/query", json={**payload, "scope": "top_k"}).json()
+    assert ranked["mode"] == "top_k" and len(ranked["sources"]) == 1
+
+
+@pytest.mark.parametrize("scope,mode", [("auto", "per_document"), ("full", "full")])
+def test_partial_coverage_is_reported(client, sample_pdf, monkeypatch, scope, mode):
+    upload(client, sample_pdf)
+    monkeypatch.setattr(config, "FULL_CONTEXT_MAX_CHARS", 300)
+    prompts = []
+    monkeypatch.setattr(llm, "_chat", lambda system, user: prompts.append(system) or "Partial.")
+    body = client.post("/api/query", json={
+        "question": "How many years is the warranty?", "scope": scope, "method": "bm25"}).json()
+    assert body["mode"] == mode and body["truncated"] is True
+    assert len(body["sources"]) == 1
+    assert len(prompts) == 1 and "only part" in prompts[0]
+
+
+def test_batched_review_includes_last_page_and_preserves_citations(client, sample_pdf, monkeypatch):
+    doc_id = upload(client, sample_pdf).json()["id"]
+    monkeypatch.setattr(config, "FULL_CONTEXT_MAX_CHARS", 300)
+    prompts = []
+    replies = iter(["Warranty [1].", "Five days [2].", "Five days [2]."])
+
+    def chat(system, user):
+        prompts.append(user)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_chat", chat)
+    body = client.post("/api/query", json={
+        "question": "Shipping time?", "scope": "batched", "doc_ids": [doc_id], "k": 1}).json()
+    assert body["mode"] == "batched" and not body["truncated"]
+    assert [c["page"] for c in body["sources"]] == [1, 2]
+    assert "[1] (handbook.pdf, page 1)" in prompts[0]
+    assert "[2] (handbook.pdf, page 2)" in prompts[1]
+    assert "Warranty [1]." in prompts[2] and "Five days [2]." in prompts[2]
+    assert body["answer"] == "Five days [2]."
+
+
+def test_batched_review_rejects_incomplete_selection_before_calling_model(client, sample_pdf, monkeypatch):
+    upload(client, sample_pdf)
+    monkeypatch.setattr(config, "FULL_CONTEXT_MAX_CHARS", 300)
+    monkeypatch.setattr(config, "MAX_CONTEXT_BATCHES", 1)
+    monkeypatch.setattr(llm, "_chat", lambda *_: pytest.fail("unexpected model call"))
+    response = client.post("/api/query", json={"question": "Count rows", "scope": "batched"})
+    assert response.status_code == 422 and "too long" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("replies", [
+    ["Wrong batch [2]."],
+    ["No relevant data.", "Shipping [2].", "Unsupported [1]."],
+])
+def test_batched_review_rejects_unsupported_citations(client, sample_pdf, monkeypatch, replies):
+    upload(client, sample_pdf)
+    monkeypatch.setattr(config, "FULL_CONTEXT_MAX_CHARS", 300)
+    responses = iter(replies)
+    monkeypatch.setattr(llm, "_chat", lambda *_: next(responses))
+    response = client.post("/api/query", json={"question": "Shipping?", "scope": "batched"})
+    assert response.status_code == 502 and "cited" in response.json()["detail"]
