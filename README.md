@@ -39,11 +39,23 @@ flowchart LR
 
 For ranked search, hybrid retrieval and reranking start from a wider candidate pool (normally 20 chunks). Each method returns up to `k` results. BM25 can return fewer when only a few chunks match.
 
-### Questions about whole documents
+### Choosing an answer mode
 
-By default, questions about totals, rankings or comparisons trigger a review of all selected text when it fits in one prompt. The app removes overlapping text on each page first. If the text exceeds the budget, the app selects ranked passages across documents and warns that the answer may be incomplete. The top results slider controls ordinary ranked search.
+The sidebar defaults to **Auto**. Each answer shows which method ran and why. Tick documents to limit the selection. Leaving all boxes unchecked includes every indexed PDF.
 
-Turn on **Review all pages** in the sidebar to send all extracted text from the selected PDFs to Groq. With no selection, this includes every indexed PDF. Short selections use one request. Longer selections use up to four batches and one final request that combines the evidence and preserves passage numbers. This can take longer and consume more API quota. If the selection exceeds four batches, the app asks you to narrow it before making any model calls.
+| Mode | What happens |
+|---|---|
+| Auto | Focused questions use ranked search. A single explicit page number selects that PDF page across the selection. Summaries, comparisons, totals and rankings trigger broader review. |
+| Normal search | Always uses the chosen search method and top results limit. Useful for a quick lookup, but a sample can miss records needed for a calculation. |
+| Review all pages | Always reviews all extracted text. If the selection exceeds four batches, narrow it before trying again. |
+
+Auto uses question patterns and, for ambiguous requests, signals such as page count, headings, numeric density and table-like rows. For example, “Which entries are above 8?” can trigger a full review of a score table and a ranked search in prose. These signals are heuristics. Older indexes work without another upload.
+
+**Cost and coverage.** Auto and Review all pages can send the entire selection to Groq. A short review uses one request. Longer reviews use up to four batches and one request to combine evidence with citations. When an Auto review exceeds this limit, the app samples passages across documents and warns about partial coverage. A missing page produces a message instead of a search on unrelated pages.
+
+Optionally set `ROUTER_MODEL` in `.env` to a Groq model available to your account. This allows one extra classification request for certain ambiguous questions, sending the question and page count only. It is off by default. Unavailable or unrecognized classifications fall back to ranked search.
+
+**Local arithmetic.** A complete review can calculate a sum, average, minimum or maximum in Python for a single PDF containing a clean two-column table. For example, “What is the average CGPA?” works with a `Name | CGPA` header followed by unique names and decimal values. Repeat the header on each page. The app labels local calculations. Complex tables, filters and ambiguous columns fall back to model answers.
 
 The default text budget is 20,000 characters per batch, configurable with `FULL_CONTEXT_MAX_CHARS`. Only pages with extractable text can be reviewed. Check important totals against the cited passages because the model can still misread a table or make arithmetic errors.
 
@@ -135,7 +147,7 @@ Eight questions have one relevant passage and two have two. Finding all twelve i
 | `DELETE` | `/api/documents/{id}` | remove a document |
 | `POST` | `/api/query` | retrieve passages and generate a cited answer |
 
-The optional `scope` field accepts `auto` (default), `top_k` (ranked search), `full` (one prompt in reading order) or `batched` (review all extracted text). The response reports the actual `mode` as `top_k`, `full`, `per_document` or `batched`. When an automatic review falls back to selected passages, or a one-prompt review stops early, `truncated` is true.
+The optional `scope` field accepts `auto` (default), `top_k` (ranked search), `full` (one prompt in reading order) or `batched` (review all extracted text). The response reports the actual `mode` as `top_k`, `page`, `full`, `per_document` or `batched`, along with a `reason` and a `calculated` flag for local arithmetic. When an automatic review falls back to selected passages, or a one-prompt review stops early, `truncated` is true.
 
 Example:
 
@@ -154,6 +166,8 @@ backend/
   embeddings.py   sentence-transformers wrapper
   store.py        PDF ingestion and ChromaDB access
   retrieval.py    dense search, BM25, rank fusion, reranking
+  routing.py      automatic selection of search, page lookup or review
+  calculations.py local arithmetic for simple numeric tables
   llm.py          answer generation and faithfulness judge (Groq)
   evaluation.py   metrics and the evaluation runner
   main.py         FastAPI app

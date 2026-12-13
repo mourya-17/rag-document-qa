@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, embeddings, llm, retrieval, store
+from . import calculations, config, embeddings, llm, routing, store
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -96,42 +96,36 @@ def delete_document(doc_id: str):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"deleted": doc_id}
 
-def _gather_context(req: QueryRequest) -> tuple[list[list[dict]], str, bool]:
-    """Return batches of passages, the actual retrieval mode and any coverage warning."""
-    wants_full = req.scope in ("full", "batched") or (
-        req.scope == "auto" and retrieval.needs_full_context(req.question))
-    if wants_full:
-        limit = config.MAX_CONTEXT_BATCHES if req.scope == "batched" else 1
-        batches, truncated = retrieval.context_batches(
-            req.strategy, req.doc_ids, config.FULL_CONTEXT_MAX_CHARS, limit)
-        if req.scope == "batched" and truncated:
-            raise HTTPException(status_code=422, detail=(
-                "The selected documents are too long to review in full. "
-                "Select fewer or shorter documents, or turn off Review all pages."))
-        if req.scope == "full" or not truncated:
-            return batches, "batched" if len(batches) > 1 else "full", truncated
-        chunks = retrieval.search_per_document(
-            req.question, req.strategy, req.method, req.k, req.use_rerank, req.doc_ids)
-        return [chunks], "per_document", True
-    chunks = retrieval.search(req.question, req.strategy, req.method, req.k, req.use_rerank, req.doc_ids)
-    return [chunks], "top_k", False
 
 @api.post("/query")
 def query(req: QueryRequest):
     started = time.perf_counter()
-    batches, mode, truncated = _gather_context(req)
-    chunks = [chunk for batch in batches for chunk in batch]
+    try:
+        context = routing.gather(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    chunks = [chunk for batch in context.batches for chunk in batch]
     retrieved = time.perf_counter()
-    if mode == "batched":
-        answer = llm.generate_batched_answer(req.question, batches)
+    answer = None
+    if not context.truncated and context.mode in {"full", "batched", "page"}:
+        answer = calculations.calculate(req.question, chunks)
+    calculated = answer is not None
+    if calculated:
+        context.reason += " Python calculated the result from the table."
+    elif context.mode == "page" and not chunks:
+        answer = context.reason
+    elif len(context.batches) > 1:
+        answer = llm.generate_batched_answer(req.question, context.batches)
     else:
-        answer = llm.generate_answer(req.question, chunks, partial=truncated)
+        answer = llm.generate_answer(req.question, chunks, partial=context.truncated)
     finished = time.perf_counter()
     return {
         "answer": answer,
         "sources": chunks,
-        "mode": mode,
-        "truncated": truncated,
+        "mode": context.mode,
+        "reason": context.reason,
+        "calculated": calculated,
+        "truncated": context.truncated,
         "latency_ms": {
             "retrieval": round((retrieved - started) * 1000, 1),
             "generation": round((finished - retrieved) * 1000, 1),

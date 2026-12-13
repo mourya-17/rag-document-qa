@@ -127,6 +127,7 @@ def test_auto_full_and_explicit_top_k(client, sample_pdf):
 @pytest.mark.parametrize("scope,mode", [("auto", "per_document"), ("full", "full")])
 def test_partial_coverage_is_reported(client, sample_pdf, monkeypatch, scope, mode):
     upload(client, sample_pdf)
+    monkeypatch.setattr(config, "MAX_CONTEXT_BATCHES", 1)
     monkeypatch.setattr(config, "FULL_CONTEXT_MAX_CHARS", 300)
     prompts = []
     monkeypatch.setattr(llm, "_chat", lambda system, user: prompts.append(system) or "Partial.")
@@ -137,7 +138,8 @@ def test_partial_coverage_is_reported(client, sample_pdf, monkeypatch, scope, mo
     assert len(prompts) == 1 and "only part" in prompts[0]
 
 
-def test_batched_review_includes_last_page_and_preserves_citations(client, sample_pdf, monkeypatch):
+@pytest.mark.parametrize("scope", ["auto", "batched"])
+def test_batched_review_includes_last_page_and_preserves_citations(client, sample_pdf, monkeypatch, scope):
     doc_id = upload(client, sample_pdf).json()["id"]
     monkeypatch.setattr(config, "FULL_CONTEXT_MAX_CHARS", 300)
     prompts = []
@@ -149,7 +151,7 @@ def test_batched_review_includes_last_page_and_preserves_citations(client, sampl
 
     monkeypatch.setattr(llm, "_chat", chat)
     body = client.post("/api/query", json={
-        "question": "Shipping time?", "scope": "batched", "doc_ids": [doc_id], "k": 1}).json()
+        "question": "Summarize the document", "scope": scope, "doc_ids": [doc_id], "k": 1}).json()
     assert body["mode"] == "batched" and not body["truncated"]
     assert [c["page"] for c in body["sources"]] == [1, 2]
     assert "[1] (handbook.pdf, page 1)" in prompts[0]
@@ -178,3 +180,53 @@ def test_batched_review_rejects_unsupported_citations(client, sample_pdf, monkey
     monkeypatch.setattr(llm, "_chat", lambda *_: next(responses))
     response = client.post("/api/query", json={"question": "Shipping?", "scope": "batched"})
     assert response.status_code == 502 and "cited" in response.json()["detail"]
+
+
+def test_auto_page_and_document_filter(client, sample_pdf):
+    doc_id = upload(client, sample_pdf).json()["id"]
+    doc = client.get("/api/documents").json()[0]
+    assert doc["pages"] == 2 and doc["characters"] > 300
+    payload = {"question": "What is mentioned on page 2?", "doc_ids": [doc_id]}
+    body = client.post("/api/query", json=payload).json()
+    assert body["mode"] == "page" and "page 2" in body["reason"]
+    assert [c["page"] for c in body["sources"]] == [2]
+    for changes in [{"doc_ids": ["unknown"]}, {"question": "Explain page 99"}]:
+        missing = client.post("/api/query", json={**payload, **changes}).json()
+        assert missing["sources"] == [] and "No indexed text" in missing["answer"]
+
+
+def test_auto_table_and_prose_choose_different_routes(client, sample_pdf, monkeypatch):
+    import pymupdf
+
+    prose = upload(client, sample_pdf).json()
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((40, 40), "Name | CGPA\nAnu | 8.4\nRaj | 9.2\nLea | 9.2")
+        table = client.post("/api/documents", files={"file": ("scores.pdf", pdf.tobytes())}).json()
+    assert table["table_like"] and table["numeric_density"] > 0
+    for doc, expected in [(prose, "top_k"), (table, "full")]:
+        result = client.post("/api/query", json={
+            "question": "Which entries are above 8?", "doc_ids": [doc["id"]]}).json()
+        assert result["mode"] == expected and result["reason"]
+    monkeypatch.setattr(llm, "_chat", lambda *_: pytest.fail("expected local calculation"))
+    for question, value in [("Who has the highest CGPA?", "Raj, Lea"),
+                            ("Calculate the average CGPA", "8.9333333333")]:
+        body = client.post("/api/query", json={"question": question, "doc_ids": [table["id"]]}).json()
+        assert body["calculated"] and value in body["answer"] and "[1]" in body["answer"]
+
+
+def test_optional_classifier_only_for_ambiguous_questions(client, sample_pdf, monkeypatch):
+    upload(client, sample_pdf)
+    monkeypatch.setattr(config, "ROUTER_MODEL", "test-router")
+    calls = []
+
+    def chat(system, user, *, model=None):
+        if model:
+            calls.append((model, user))
+            return "REVIEW"
+        return "Answer [1]."
+
+    monkeypatch.setattr(llm, "_chat", chat)
+    for question, mode in [("What does shipping mean?", "top_k"), ("Compare policies", "full"),
+                           ("Which terms are common?", "full")]:
+        assert client.post("/api/query", json={"question": question}).json()["mode"] == mode
+    assert len(calls) == 1 and calls[0][0] == "test-router" and "warranty" not in calls[0][1]

@@ -14,15 +14,16 @@ function SourceCard({ source, number, active }) {
   const ref = useRef(null);
 
   useEffect(() => {
-    if (active) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (active) ref.current?.scrollIntoView({ block: "nearest", behavior:
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [active]);
 
   return (
     <article ref={ref} className="source-card" data-active={active} aria-label={`Source ${number}`}>
       <HStack gap={2} vAlign="center">
         <span className="cite-chip" aria-hidden="true">{number}</span>
-        <Text type="label" weight="semibold" maxLines={1}>{source.source}</Text>
-        <Text type="supporting" color="secondary">page {source.page}</Text>
+        <strong className="source-name">{source.source}</strong>
+        <span className="page-number">Page {source.page}</span>
       </HStack>
       <p className="source-passage">{tidyPassage(source.text)}</p>
     </article>

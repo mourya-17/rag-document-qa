@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { HStack, Layout, LayoutContent, LayoutHeader, LayoutPanel, StackItem } from "@astryxdesign/core/Layout";
 import { Heading } from "@astryxdesign/core/Heading";
-import { Text } from "@astryxdesign/core/Text";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Drawer } from "@astryxdesign/core/Drawer";
-import { StatusDot } from "@astryxdesign/core/StatusDot";
-import { Bars3Icon } from "@heroicons/react/24/outline";
+import { Bars3Icon, BookOpenIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { askQuestion, deleteDocument, getHealth, listDocuments, uploadDocument } from "./api.js";
 import { useMediaQuery } from "./hooks/useMediaQuery.js";
 import Sidebar from "./components/Sidebar.jsx";
 import ChatView from "./components/ChatView.jsx";
 import EvidencePanel from "./components/EvidencePanel.jsx";
 
-const DEFAULT_SETTINGS = { strategy: "recursive", method: "hybrid", k: 5, useRerank: false, reviewAll: false };
+const DEFAULT_SETTINGS = { strategy: "recursive", method: "hybrid", k: 5, useRerank: false, scope: "auto" };
 
 export default function App() {
   const showSidebar = useMediaQuery("(min-width: 860px)");
@@ -86,7 +84,7 @@ export default function App() {
     try {
       const result = await askQuestion({
         question,
-        scope: settings.reviewAll ? "batched" : "auto",
+        scope: settings.scope,
         strategy: settings.strategy,
         method: settings.method,
         k: settings.k,
@@ -101,6 +99,7 @@ export default function App() {
           sources: result.sources || [],
           latency: result.latency_ms,
           mode: result.mode,
+          reason: result.reason,
           truncated: Boolean(result.truncated),
           settings: { ...settings },
         },
@@ -120,7 +119,7 @@ export default function App() {
 
   const handleOpenSources = (messageIndex) => {
     setEvidence({ message: messageIndex, source: null });
-    setEvidenceDrawer(true);
+    if (!showEvidence) setEvidenceDrawer(true);
   };
 
   const evidenceMessage = evidence ? messages[evidence.message] : null;
@@ -141,7 +140,7 @@ export default function App() {
   const evidencePanel = <EvidencePanel message={evidenceMessage} activeSource={evidence?.source ?? null} />;
 
   return (
-    <div style={{ height: "100dvh" }}>
+    <div className="workspace">
       <Layout
         height="fill"
         header={
@@ -157,15 +156,13 @@ export default function App() {
                     onClick={() => setSidebarDrawer(true)}
                   />
                 )}
+                {showSidebar && <BookOpenIcon className="book-mark" aria-hidden="true" />}
                 <StackItem size="fill">
                   <Heading level={1} weight="semibold">Document Q&amp;A</Heading>
                 </StackItem>
-                <HStack gap={2} vAlign="center">
-                  <StatusDot variant={health ? "success" : "error"} label={health ? "Connected" : "Offline"} />
-                  {showSidebar && (
-                    <Text type="supporting" color="secondary">{health ? "Backend connected" : "Backend offline"}</Text>
-                  )}
-                </HStack>
+                <span className="connection" role="status">
+                  {health ? "Connected" : banner ? "Offline" : "Connecting…"}
+                </span>
               </HStack>
             </LayoutHeader>
             {uploadErrors.length > 0 && (
@@ -200,10 +197,11 @@ export default function App() {
             <ChatView
               messages={messages}
               asking={asking}
-              hasDocuments={documents.length > 0}
+              documents={documents}
+              selected={selected}
+              scope={settings.scope}
               llmConfigured={health ? health.llm_configured : true}
               activeEvidence={evidence}
-              showSourcesButton={!showEvidence}
               onAsk={handleAsk}
               onCite={handleCite}
               onOpenSources={handleOpenSources}
@@ -212,7 +210,7 @@ export default function App() {
           </LayoutContent>
         }
         end={
-          showEvidence ? (
+          showEvidence && evidenceMessage?.sources?.length ? (
             <LayoutPanel width={380} hasDivider padding={4} label="Sources">
               {evidencePanel}
             </LayoutPanel>
@@ -220,10 +218,16 @@ export default function App() {
         }
       />
 
-      <Drawer isOpen={sidebarDrawer} onOpenChange={setSidebarDrawer} side="start" width={340} label="Documents and settings" padding={4}>
+      <Drawer isOpen={sidebarDrawer && !showSidebar} onOpenChange={setSidebarDrawer} side="start" width={340} label="Documents and settings" padding={4}>
+        <button type="button" className="drawer-close" aria-label="Close documents and settings" onClick={() => setSidebarDrawer(false)}>
+          <XMarkIcon aria-hidden="true" />
+        </button>
         {sidebar}
       </Drawer>
       <Drawer isOpen={evidenceDrawer && !showEvidence} onOpenChange={setEvidenceDrawer} side="end" width={440} label="Sources" padding={4}>
+        <button type="button" className="drawer-close" aria-label="Close sources" onClick={() => setEvidenceDrawer(false)}>
+          <XMarkIcon aria-hidden="true" />
+        </button>
         {evidencePanel}
       </Drawer>
     </div>

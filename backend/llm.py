@@ -22,7 +22,7 @@ JUDGE_SYSTEM = (
 )
 
 
-def _chat(system: str, user: str) -> str:
+def _chat(system: str, user: str, *, model: str | None = None) -> str:
     api_key = config.require_key("GROQ_API_KEY")
     from groq import Groq
 
@@ -30,7 +30,7 @@ def _chat(system: str, user: str) -> str:
 
     def call() -> str:
         response = client.chat.completions.create(
-            model=config.GROQ_MODEL,
+            model=model or config.GROQ_MODEL,
             temperature=0,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         )

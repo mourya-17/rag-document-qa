@@ -3,6 +3,116 @@
 @import '@astryxdesign/core/astryx.css';
 @import '@astryxdesign/theme-neutral/theme.css';
 
+:root {
+  --reading-face: Georgia, "Times New Roman", serif;
+  --ink: light-dark(#176451, #94d9c1);
+  --wash: light-dark(#e5f4ec, #233a32);
+}
+
+html, body { overflow-x: clip; }
+.workspace { max-width: 1720px; margin-inline: auto; height: 100dvh; }
+.workspace h1, .workspace h2 { min-width: 0; overflow-wrap: break-word; }
+.book-mark { width: 26px; color: var(--ink); }
+@media (max-width: 440px) {
+  .workspace h1 { font-size: 1.125rem; line-height: 1.3; }
+  .connection { font-size: 0.8125rem; margin: 0; }
+}
+.drawer-close {
+  display: grid;
+  place-items: center;
+  margin-inline-start: auto;
+  width: 40px;
+  height: 40px;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+.drawer-close svg { width: 20px; }
+.drawer-close:hover { background: var(--wash); }
+.drawer-close:focus-visible { outline: 2px solid var(--ink); }
+.connection, .selection, .answer-meta, .page-number {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+}
+.connection { margin-inline-end: 6px; }
+.selection {
+  display: block;
+  max-width: min(52vi, 340px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.start-view {
+  display: flex;
+  flex: 1;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 32px clamp(16px, 4vi, 64px);
+}
+.start-content {
+  min-width: 0;
+  width: min(100%, 660px);
+  margin: auto;
+  padding-bottom: 6dvh;
+}
+.start-content h2 {
+  font: 400 clamp(2rem, 3.8vi, 3.125rem)/1.15 var(--reading-face);
+  letter-spacing: -0.035em;
+  margin: 0 0 12px;
+}
+.start-content > p {
+  margin: 0 0 26px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.examples { display: grid; margin-top: 18px; }
+.examples button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  text-align: start;
+  cursor: pointer;
+  color: var(--color-text-primary);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  line-height: 1.45;
+}
+.examples button + button { border-top: 1px solid var(--color-border); }
+.examples svg { width: 20px; flex: none; color: var(--ink); }
+.examples button:hover { color: var(--ink); }
+.search-settings { border-top: 1px solid var(--color-border); }
+summary { cursor: pointer; }
+.search-settings summary { font-weight: 600; padding: 15px 0; }
+.answer-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.answer-meta p { margin: 6px 0; }
+.source-name { overflow-wrap: anywhere; min-width: 0; }
+.page-number { flex: none; margin-inline-start: auto; }
+.workspace :is(button, summary, a, [tabindex="0"]:not([contenteditable])):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+  }
+}
+
 html,
 body,
 #root {
@@ -21,8 +131,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.35em;
-  height: 1.35em;
+  min-width: 24px;
+  height: 24px;
   padding: 0 0.35em;
   margin: 0 0.15em;
   border: var(--border-width, 1px) solid var(--color-border-control);
@@ -34,13 +144,14 @@ body {
   font-weight: var(--font-weight-semibold, 600);
   line-height: 1;
   vertical-align: 0.12em;
-  cursor: pointer;
+  cursor: default;
 }
-.cite-chip:hover,
+button.cite-chip { cursor: pointer; }
+button.cite-chip:hover,
 .cite-chip[aria-pressed='true'] {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-on-accent);
+  background: var(--wash);
+  border-color: var(--ink);
+  color: var(--ink);
 }
 .cite-chip:focus-visible {
   outline: 2px solid var(--color-accent);
@@ -56,8 +167,8 @@ body {
   scroll-margin: var(--spacing-3);
 }
 .source-card[data-active='true'] {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 1px var(--color-accent);
+  border-color: var(--ink);
+  background: var(--wash);
 }
 .source-passage {
   margin: var(--spacing-2) 0 0;

@@ -16,6 +16,12 @@ const CHUNKING = [
   { value: "fixed", label: "Fixed size" },
 ];
 
+const SCOPES = [
+  { value: "auto", label: "Auto" },
+  { value: "top_k", label: "Normal search" },
+  { value: "batched", label: "Review all pages" },
+];
+
 export default function Sidebar({ documents, selected, uploading, settings, rerankAvailable,
                                   onUpload, onDelete, onToggle, onSettings }) {
   const set = (patch) => onSettings({ ...settings, ...patch });
@@ -33,7 +39,7 @@ export default function Sidebar({ documents, selected, uploading, settings, rera
           isMultiple
           value={null}
           isLoading={uploading}
-          placeholder={uploading ? "Indexing. The first upload downloads the embedding model." : "Drop PDFs here or browse"}
+          placeholder={uploading ? "Indexing PDFs…" : "Drop PDFs here or browse"}
           onChange={(files) => {
             if (!files) return;
             onUpload(Array.isArray(files) ? files : [files]);
@@ -50,7 +56,7 @@ export default function Sidebar({ documents, selected, uploading, settings, rera
                   <CheckboxInput
                     size="sm"
                     label={doc.source}
-                    description={`${doc.chunks} passages`}
+                    description={`${doc.pages} ${doc.pages === 1 ? "page" : "pages"}, ${doc.chunks} passages`}
                     value={selected.includes(doc.id)}
                     onChange={() => onToggle(doc.id)}
                   />
@@ -67,37 +73,41 @@ export default function Sidebar({ documents, selected, uploading, settings, rera
               ))}
             </ul>
             <Text type="supporting" color="secondary">
-              Tick documents to limit answers to them. With none ticked, all are searched.
+              {selected.length ? "Clear all checkboxes to search every PDF." : "Select PDFs to narrow your search."}
             </Text>
           </>
         )}
       </VStack>
 
       <VStack gap={4}>
-        <Heading level={3} weight="semibold">Retrieval</Heading>
-
-        <Selector
-          label="Chunking"
-          size="sm"
-          options={CHUNKING}
-          value={settings.strategy}
-          onChange={(value) => value && set({ strategy: value })}
-        />
-
         <VStack gap={1.5}>
-          <Switch
-            label="Review all pages"
+          <Selector
+            label="Answer mode"
             size="sm"
-            value={settings.reviewAll}
-            onChange={(checked) => set({ reviewAll: checked })}
+            options={SCOPES}
+            value={settings.scope}
+            onChange={(scope) => scope && set({ scope })}
           />
           <Text type="supporting" color="secondary">
-            Sends all extracted text from the selected PDFs to Groq in up to five requests per question.
+            {settings.scope === "auto"
+              ? "Auto can search passages or review all selected text in up to five Groq requests."
+              : settings.scope === "batched"
+                ? "Reviews all selected text in up to five Groq requests."
+                : "Uses only the highest-ranked passages. Counts and totals may be incomplete."}
           </Text>
         </VStack>
 
-        {!settings.reviewAll && (
-          <>
+        <details className="search-settings">
+          <summary>Search settings</summary>
+          <VStack gap={4}>
+            <Selector
+              label="Chunking"
+              size="sm"
+              options={CHUNKING}
+              value={settings.strategy}
+              onChange={(value) => value && set({ strategy: value })}
+            />
+            {settings.scope !== "batched" && <>
             <VStack gap={1.5}>
               <Text type="label">Search method</Text>
               <SegmentedControl
@@ -131,8 +141,9 @@ export default function Sidebar({ documents, selected, uploading, settings, rera
               disabledMessage="Add COHERE_API_KEY to your .env file to enable reranking."
               onChange={(checked) => set({ useRerank: checked })}
             />
-          </>
-        )}
+            </>}
+          </VStack>
+        </details>
       </VStack>
     </VStack>
   );

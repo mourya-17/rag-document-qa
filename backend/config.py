@@ -15,6 +15,7 @@ DATA_DIR = Path(os.getenv("RAG_DATA_DIR", ROOT / "data"))
 
 # Models
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+ROUTER_MODEL = os.getenv("ROUTER_MODEL", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 COHERE_MODEL = os.getenv("COHERE_MODEL", "rerank-v3.5")
 

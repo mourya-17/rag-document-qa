@@ -112,27 +112,11 @@ def search(query: str, strategy: str = config.DEFAULT_STRATEGY, method: str = "h
 
     return rerank(query, candidates, k) if use_rerank else candidates[:k]
 
-# Questions about a whole table or document cannot be answered from a few top-k passages:
-# the row holding the minimum or maximum may not be among them.
-_AGGREGATE = re.compile(
-    r"\b(lowest|highest|least|most|minimum|maximum|average|mean|total|sum|how many|count|"
-    r"top|bottom|best|worst|rank\w*|list all|every|each)\b",
-    re.IGNORECASE,
-)
-
-_CROSS_DOC = re.compile(
-    r"\b(both|compare|comparison|difference|differences|common|identical|same|similar|between|across|overlap)\b",
-    re.IGNORECASE,
-)
-
-def needs_full_context(question: str) -> bool:
-    return bool(_AGGREGATE.search(question) or _CROSS_DOC.search(question))
-
-
 def context_batches(strategy: str, doc_ids: list[str] | None, max_chars: int,
-                    limit: int) -> tuple[list[list[dict]], bool]:
+                    limit: int, *, page: int | None = None) -> tuple[list[list[dict]], bool]:
     """Pack page text in reading order, counting overlapping spans only once."""
-    chunks = sorted(store.get_chunks(strategy, doc_ids),
+    selected = store.get_chunks(strategy, doc_ids, page=page) if page else store.get_chunks(strategy, doc_ids)
+    chunks = sorted(selected,
                     key=lambda c: (c["source"], c["doc_id"], c["page"], c["start"]))
     batches = [[]]
     size = 0
